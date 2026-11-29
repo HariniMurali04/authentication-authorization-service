@@ -58,16 +58,6 @@ class UserResponse(BaseModel):
     model_config = ConfigDict(from_attributes=True)
 
 
-# Login Success Response Schema (Issues access token upon successful authentication)
-class LoginSuccessResponse(BaseModel):
-    message: str = "Login successful"
-    user_id: uuid.UUID
-    email: EmailStr
-    access_token: str
-    token_type: str = "Bearer"
-    expires_in: int = 900
-
-
 # Decoded JWT Claims Schema
 class UserClaims(BaseModel):
     sub: str
@@ -77,8 +67,32 @@ class UserClaims(BaseModel):
     roles: List[str]
 
 
-# Token Response Schema (Access token issued upon successful authentication)
-class TokenResponse(BaseModel):
+# Token Request & Response Schemas
+class RefreshTokenRequest(BaseModel):
+    refresh_token: str = Field(..., description="Opaque refresh token string")
+
+
+class TokenRefreshResponse(BaseModel):
     access_token: str
+    refresh_token: str
+    token_type: str = "Bearer"
+    expires_in: int = 900
+
+
+class LogoutRequest(BaseModel):
+    refresh_token: Optional[str] = Field(None, description="Optional refresh token to revoke alongside access token")
+
+
+class LogoutResponse(BaseModel):
+    message: str = "Successfully logged out."
+
+
+# Login Success Response Schema
+class LoginSuccessResponse(BaseModel):
+    message: str = "Login successful"
+    user_id: uuid.UUID
+    email: EmailStr
+    access_token: str
+    refresh_token: str = ""
     token_type: str = "Bearer"
     expires_in: int = 900
