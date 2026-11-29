@@ -225,4 +225,5 @@ async def test_missing_authorization_header():
     async with AsyncClient(transport=ASGITransport(app=app), base_url="http://test") as client:
         response = await client.get("/me")
 
-    assert response.status_code in (401, 403)
+    assert response.status_code == 401
+    assert "missing bearer token" in response.json()["detail"].lower()

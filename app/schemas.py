@@ -87,6 +87,33 @@ class LogoutResponse(BaseModel):
     message: str = "Successfully logged out."
 
 
+# Role & Administrative Schemas
+class RoleAssignRequest(BaseModel):
+    role_name: str = Field(..., description="Role name to assign (user, admin, service)")
+
+    @field_validator("role_name")
+    @classmethod
+    def validate_role_name(cls, v: str) -> str:
+        role = v.strip().lower()
+        if role not in ("user", "admin", "service"):
+            raise ValueError("Role must be one of: 'user', 'admin', 'service'")
+        return role
+
+
+class UserListResponse(BaseModel):
+    items: List[UserResponse]
+    total: int
+    page: int
+    limit: int
+
+
+class AccountStatusResponse(BaseModel):
+    user_id: uuid.UUID
+    email: EmailStr
+    is_active: bool
+    message: str
+
+
 # Login Success Response Schema
 class LoginSuccessResponse(BaseModel):
     message: str = "Login successful"

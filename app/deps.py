@@ -1,6 +1,6 @@
 import logging
 import uuid
-from typing import AsyncGenerator
+from typing import AsyncGenerator, Callable, List, Optional
 from fastapi import Depends, HTTPException, status
 from fastapi.security import HTTPAuthorizationCredentials, HTTPBearer
 import redis.asyncio as aioredis
@@ -15,23 +15,30 @@ from app.security import verify_access_token
 
 logger = logging.getLogger("auth_service")
 
-# Bearer token extractor enforcing RFC 6750 header format: Authorization: Bearer <token>
+# HTTPBearer with auto_error=False so we can explicitly enforce RFC 401 for unauthenticated requests
 http_bearer_scheme = HTTPBearer(
-    auto_error=True,
+    auto_error=False,
     description="Bearer token authentication via RS256 JWT",
 )
 
 
 async def get_current_user_claims(
-    credentials: HTTPAuthorizationCredentials = Depends(http_bearer_scheme),
+    credentials: Optional[HTTPAuthorizationCredentials] = Depends(http_bearer_scheme),
     redis: aioredis.Redis = Depends(get_redis),
 ) -> UserClaims:
     """
-    Validates the Authorization Bearer header:
-    1. Cryptographically verifies RS256 signature and expiration
-    2. Validates presence of claims: sub, exp, iat, jti, roles
-    3. Queries Redis to verify the token has not been revoked (JTI blacklist check)
+    Validates Authorization header:
+    - Returns 401 if header is missing or malformed
+    - Cryptographically verifies RS256 signature and expiration
+    - Checks Redis token revocation blacklist (JTI)
     """
+    if not credentials or not credentials.credentials:
+        raise HTTPException(
+            status_code=status.HTTP_401_UNAUTHORIZED,
+            detail="Authentication required. Missing Bearer token.",
+            headers={"WWW-Authenticate": "Bearer"},
+        )
+
     token = credentials.credentials
     claims_dict = verify_access_token(token)
 
@@ -90,12 +97,40 @@ async def get_current_user(
     return user
 
 
+def require_role(required_role: str) -> Callable:
+    """
+    Role-Based Access Control (RBAC) dependency factory.
+    Verifies that the caller is authenticated (401 if not),
+    and possesses the required role from live database state (403 if unauthorized).
+    Checking live database state guarantees immediate reflection of role updates/revocations.
+    """
+    async def role_checker(
+        user: User = Depends(get_current_user),
+    ) -> User:
+        user_roles = [r.name for r in user.roles]
+        if required_role not in user_roles:
+            logger.warning(
+                "Access denied: user_id=%s has roles %s, requires '%s'",
+                user.id,
+                user_roles,
+                required_role,
+            )
+            raise HTTPException(
+                status_code=status.HTTP_403_FORBIDDEN,
+                detail=f"Forbidden: '{required_role}' role required",
+            )
+        return user
+
+    return role_checker
+
+
 __all__ = [
     "get_settings",
     "get_db_session",
     "get_redis",
     "get_current_user_claims",
     "get_current_user",
+    "require_role",
     "http_bearer_scheme",
     "Settings",
     "AsyncSession",
