@@ -14,6 +14,27 @@ class HealthCheckResponse(BaseModel):
     environment: str = Field(..., description="Active runtime environment")
 
 
+# Audit Log Schemas
+class AuditEventResponse(BaseModel):
+    id: uuid.UUID
+    user_id: Optional[uuid.UUID]
+    action: str
+    ip_address: Optional[str]
+    user_agent: Optional[str]
+    status: str
+    details: Optional[dict] = None
+    created_at: datetime
+
+    model_config = ConfigDict(from_attributes=True)
+
+
+class AuditEventListResponse(BaseModel):
+    items: List[AuditEventResponse]
+    total: int
+    page: int
+    limit: int
+
+
 # User Registration Schema
 class UserRegisterRequest(BaseModel):
     email: EmailStr = Field(..., description="Valid user email address")

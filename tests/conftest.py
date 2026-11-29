@@ -41,6 +41,8 @@ async def override_dependencies():
                 await session.close()
 
     test_redis = aioredis.from_url(settings.REDIS_URL, decode_responses=True)
+    # Clear test Redis keys before each test to guarantee complete test isolation
+    await test_redis.flushdb()
 
     async def _test_get_redis() -> AsyncGenerator[aioredis.Redis, None]:
         yield test_redis

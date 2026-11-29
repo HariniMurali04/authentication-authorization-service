@@ -11,6 +11,13 @@ from app.config import get_settings
 from app.db import get_db_session, get_redis
 from app.deps import get_current_user_claims
 from app.models import AuditEvent, RefreshToken, Role, User
+from app.rate_limiter import (
+    check_login_rate_limit,
+    check_register_rate_limit,
+    get_client_ip,
+    record_failed_login,
+    reset_failed_login_counters,
+)
 from app.schemas import (
     LoginSuccessResponse,
     LogoutRequest,
@@ -64,11 +71,18 @@ async def register_user(
     payload: UserRegisterRequest,
     request: Request,
     db: AsyncSession = Depends(get_db_session),
+    redis: aioredis.Redis = Depends(get_redis),
 ):
     """
     Registers a new user account with Argon2id password hashing and default role assignment.
-    Validates email format, password complexity, and prevents duplicate registrations.
+    Validates email format, password complexity, rate limits, and prevents duplicate registrations.
     """
+    client_ip = get_client_ip(request)
+    user_agent = request.headers.get("user-agent", "")
+
+    # General rate limit for registration requests
+    await check_register_rate_limit(redis, client_ip)
+
     existing_user_query = await db.execute(select(User).where(User.email == payload.email))
     if existing_user_query.scalar_one_or_none():
         logger.warning("Registration conflict: email already exists (email=%s)", payload.email)
@@ -135,13 +149,17 @@ async def login_user(
     payload: UserLoginRequest,
     request: Request,
     db: AsyncSession = Depends(get_db_session),
+    redis: aioredis.Redis = Depends(get_redis),
 ):
     """
     Authenticates user credentials and issues an RS256 access token and a 7-day refresh token.
-    Mitigates user enumeration and timing attacks.
+    Enforces Redis-backed brute-force lockout (per-account and per-IP) and general rate limits.
     """
-    client_ip = request.client.host if request.client else None
+    client_ip = get_client_ip(request)
     user_agent = request.headers.get("user-agent", "")
+
+    # 1. Enforce brute force protection and account lockout
+    await check_login_rate_limit(redis, payload.email, client_ip)
 
     query = await db.execute(select(User).where(User.email == payload.email))
     user = query.scalar_one_or_none()
@@ -154,6 +172,7 @@ async def login_user(
 
     if not user:
         verify_dummy_password()
+        await record_failed_login(redis, payload.email, client_ip)
         audit = AuditEvent(
             user_id=None,
             action="AUTH_LOGIN_FAILURE",
@@ -176,6 +195,7 @@ async def login_user(
 
     is_password_valid = verify_password(user.hashed_password, payload.password)
     if not is_password_valid:
+        await record_failed_login(redis, payload.email, client_ip)
         audit = AuditEvent(
             user_id=user.id,
             action="AUTH_LOGIN_FAILURE",
@@ -188,6 +208,9 @@ async def login_user(
         await db.commit()
         logger.warning("Failed login attempt: invalid password (user_id=%s)", user.id)
         raise generic_error
+
+    # Successful login: Reset failed login counters
+    await reset_failed_login_counters(redis, payload.email, client_ip)
 
     # Mint RS256 access token
     roles = [r.name for r in user.roles]

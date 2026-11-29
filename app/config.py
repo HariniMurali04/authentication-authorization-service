@@ -41,6 +41,12 @@ class Settings(BaseSettings):
     JWT_PRIVATE_KEY: Optional[str] = None
     JWT_PUBLIC_KEY: Optional[str] = None
 
+    # Rate Limiting & Brute Force Thresholds
+    MAX_FAILED_LOGIN_ATTEMPTS: int = 5
+    LOCKOUT_DURATION_SECONDS: int = 300
+    RATE_LIMIT_LOGIN_PER_MINUTE: int = 100
+    RATE_LIMIT_REGISTER_PER_MINUTE: int = 50
+
     # CORS Settings
     ALLOWED_ORIGINS: Union[List[str], str] = ["http://localhost:3000", "http://localhost:8000"]
 

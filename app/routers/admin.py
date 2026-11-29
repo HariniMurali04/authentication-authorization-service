@@ -8,7 +8,14 @@ from sqlalchemy.ext.asyncio import AsyncSession
 from app.db import get_db_session
 from app.deps import require_role
 from app.models import AuditEvent, RefreshToken, Role, User
-from app.schemas import AccountStatusResponse, RoleAssignRequest, UserListResponse, UserResponse
+from app.schemas import (
+    AccountStatusResponse,
+    AuditEventListResponse,
+    AuditEventResponse,
+    RoleAssignRequest,
+    UserListResponse,
+    UserResponse,
+)
 
 logger = logging.getLogger("auth_service")
 
@@ -291,4 +298,69 @@ async def disable_user_account(
         email=target_user.email,
         is_active=False,
         message="User account disabled successfully.",
+    )
+
+
+@router.get(
+    "/admin/audit-events",
+    response_model=AuditEventListResponse,
+    status_code=status.HTTP_200_OK,
+    summary="Retrieve audit trail log entries (Admin Only)",
+)
+@router.get(
+    "/api/v1/admin/audit-events",
+    response_model=AuditEventListResponse,
+    status_code=status.HTTP_200_OK,
+    summary="Retrieve audit trail log entries (API v1, Admin Only)",
+)
+async def list_audit_events(
+    page: int = Query(1, ge=1, description="Page number"),
+    limit: int = Query(50, ge=1, le=100, description="Items per page"),
+    action: Optional[str] = Query(None, description="Filter by event action"),
+    user_id: Optional[uuid.UUID] = Query(None, description="Filter by target user ID"),
+    admin_user: User = Depends(require_role("admin")),
+    db: AsyncSession = Depends(get_db_session),
+):
+    """
+    Administrative endpoint to inspect tamper-evident audit logs.
+    Restricted to authenticated callers with the 'admin' role.
+    """
+    offset = (page - 1) * limit
+
+    base_query = select(AuditEvent)
+    count_query = select(func.count(AuditEvent.id))
+
+    if action:
+        base_query = base_query.where(AuditEvent.action == action)
+        count_query = count_query.where(AuditEvent.action == action)
+    if user_id:
+        base_query = base_query.where(AuditEvent.user_id == user_id)
+        count_query = count_query.where(AuditEvent.user_id == user_id)
+
+    total_result = await db.execute(count_query)
+    total = total_result.scalar_one()
+
+    query = base_query.order_by(AuditEvent.created_at.desc()).offset(offset).limit(limit)
+    result = await db.execute(query)
+    events = result.scalars().all()
+
+    items = [
+        AuditEventResponse(
+            id=e.id,
+            user_id=e.user_id,
+            action=e.action,
+            ip_address=e.ip_address,
+            user_agent=e.user_agent,
+            status=e.status,
+            details=e.details,
+            created_at=e.created_at,
+        )
+        for e in events
+    ]
+
+    return AuditEventListResponse(
+        items=items,
+        total=total,
+        page=page,
+        limit=limit,
     )
