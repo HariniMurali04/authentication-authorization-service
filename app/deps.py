@@ -1,17 +1,18 @@
 import logging
 import uuid
+from datetime import datetime, timezone
 from typing import AsyncGenerator, Callable, List, Optional
 from fastapi import Depends, HTTPException, status
-from fastapi.security import HTTPAuthorizationCredentials, HTTPBearer
+from fastapi.security import APIKeyHeader, HTTPAuthorizationCredentials, HTTPBearer
 import redis.asyncio as aioredis
 from sqlalchemy import select
 from sqlalchemy.ext.asyncio import AsyncSession
 
 from app.config import Settings, get_settings
 from app.db import get_db_session, get_redis
-from app.models import User
+from app.models import ApiKey, User
 from app.schemas import UserClaims
-from app.security import verify_access_token
+from app.security import hash_token, verify_access_token
 
 logger = logging.getLogger("auth_service")
 
@@ -124,6 +125,76 @@ def require_role(required_role: str) -> Callable:
     return role_checker
 
 
+# API Key header extractor
+api_key_header_scheme = APIKeyHeader(
+    name="X-API-Key",
+    auto_error=False,
+    description="Machine-to-machine authentication via X-API-Key header",
+)
+
+
+def require_api_key(required_scopes: Optional[List[str]] = None) -> Callable:
+    """
+    Dependency that authenticates machine-to-machine requests via X-API-Key header:
+    - Hashes the incoming key using SHA-256
+    - Queries PostgreSQL for key record
+    - Enforces active status and expiration check
+    - Enforces scope permissions (403 if required scope is missing)
+    """
+    async def api_key_checker(
+        raw_key: Optional[str] = Depends(api_key_header_scheme),
+        db: AsyncSession = Depends(get_db_session),
+    ) -> ApiKey:
+        if not raw_key:
+            raise HTTPException(
+                status_code=status.HTTP_401_UNAUTHORIZED,
+                detail="Missing X-API-Key header",
+            )
+
+        hashed = hash_token(raw_key)
+        result = await db.execute(select(ApiKey).where(ApiKey.hashed_key == hashed))
+        key_record = result.scalar_one_or_none()
+
+        if not key_record:
+            raise HTTPException(
+                status_code=status.HTTP_401_UNAUTHORIZED,
+                detail="Invalid API key",
+            )
+
+        if not key_record.is_active:
+            raise HTTPException(
+                status_code=status.HTTP_401_UNAUTHORIZED,
+                detail="API key has been revoked",
+            )
+
+        now = datetime.now(timezone.utc)
+        if key_record.expires_at and key_record.expires_at < now:
+            raise HTTPException(
+                status_code=status.HTTP_401_UNAUTHORIZED,
+                detail="API key has expired",
+            )
+
+        # Validate required scopes
+        if required_scopes:
+            granted_scopes = set(key_record.scopes)
+            for scope in required_scopes:
+                if scope not in granted_scopes:
+                    logger.warning(
+                        "API key '%s' lacks required scope '%s'. Granted: %s",
+                        key_record.prefix,
+                        scope,
+                        key_record.scopes,
+                    )
+                    raise HTTPException(
+                        status_code=status.HTTP_403_FORBIDDEN,
+                        detail=f"Forbidden: Insufficient scope. Requires '{scope}'",
+                    )
+
+        return key_record
+
+    return api_key_checker
+
+
 __all__ = [
     "get_settings",
     "get_db_session",
@@ -131,7 +202,9 @@ __all__ = [
     "get_current_user_claims",
     "get_current_user",
     "require_role",
+    "require_api_key",
     "http_bearer_scheme",
+    "api_key_header_scheme",
     "Settings",
     "AsyncSession",
     "aioredis",

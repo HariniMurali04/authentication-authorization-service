@@ -87,6 +87,42 @@ class LogoutResponse(BaseModel):
     message: str = "Successfully logged out."
 
 
+# API Key Management Schemas
+class ApiKeyCreateRequest(BaseModel):
+    name: str = Field(..., min_length=1, max_length=100, description="Label for the API key")
+    scopes: List[str] = Field(default_factory=list, description="List of permitted scopes (e.g. ['read:data'])")
+    expires_in_days: Optional[int] = Field(None, ge=1, le=365, description="Optional key expiration in days")
+
+
+class ApiKeyCreatedResponse(BaseModel):
+    id: uuid.UUID
+    name: str
+    prefix: str
+    secret_key: str
+    scopes: List[str]
+    is_active: bool
+    expires_at: Optional[datetime]
+    created_at: datetime
+    warning: str = "Store this secret key immediately. It will never be shown again."
+
+
+class ApiKeyResponse(BaseModel):
+    id: uuid.UUID
+    name: str
+    prefix: str
+    scopes: List[str]
+    is_active: bool
+    expires_at: Optional[datetime]
+    created_at: datetime
+
+    model_config = ConfigDict(from_attributes=True)
+
+
+class ApiKeyRevokeResponse(BaseModel):
+    message: str = "API key revoked successfully."
+    key_id: uuid.UUID
+
+
 # Role & Administrative Schemas
 class RoleAssignRequest(BaseModel):
     role_name: str = Field(..., description="Role name to assign (user, admin, service)")

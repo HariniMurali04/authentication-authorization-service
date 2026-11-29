@@ -181,6 +181,22 @@ def verify_access_token(token: str) -> Dict[str, Any]:
 
 # --- Cryptographic Helpers for Opaque Tokens ---
 
+def generate_api_key() -> Tuple[str, str, str]:
+    """
+    Generates a cryptographically secure random API key.
+    Format: ak_live_<random_urlsafe_bytes>
+    Returns: (raw_secret_key, prefix, hashed_key)
+      - raw_secret_key: shown strictly ONCE at creation time
+      - prefix: public identifier (first 12 characters, e.g. ak_live_a1b2)
+      - hashed_key: SHA-256 digest stored in PostgreSQL
+    """
+    random_secret = secrets.token_urlsafe(32)
+    raw_key = f"ak_live_{random_secret}"
+    prefix = raw_key[:12]
+    hashed = hash_token(raw_key)
+    return raw_key, prefix, hashed
+
+
 def hash_token(raw_token: str) -> str:
     """Computes a SHA-256 hex digest for opaque refresh tokens and API keys."""
     return hashlib.sha256(raw_token.encode("utf-8")).hexdigest()
