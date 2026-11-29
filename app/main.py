@@ -1,0 +1,97 @@
+from contextlib import asynccontextmanager
+from fastapi import FastAPI, Depends, status
+from fastapi.middleware.cors import CORSMiddleware
+from fastapi.responses import JSONResponse
+import redis.asyncio as aioredis
+from sqlalchemy import text
+from sqlalchemy.ext.asyncio import AsyncSession
+
+from app.config import get_settings
+from app.db import engine, get_db_session, get_redis, redis_client
+from app.schemas import HealthCheckResponse
+
+settings = get_settings()
+
+
+@asynccontextmanager
+async def lifespan(app: FastAPI):
+    """Lifecycle events for FastAPI: startup and shutdown cleanup."""
+    # Startup: ensure connections can be initialized
+    yield
+    # Shutdown: close resources cleanly
+    await engine.dispose()
+    await redis_client.aclose()
+
+
+app = FastAPI(
+    title=settings.APP_NAME,
+    description="Production-grade Authentication and Authorization Microservice",
+    version="1.0.0",
+    docs_url="/docs",
+    redoc_url="/redoc",
+    lifespan=lifespan,
+)
+
+# Configure CORS
+app.add_middleware(
+    CORSMiddleware,
+    allow_origins=settings.ALLOWED_ORIGINS,
+    allow_credentials=True,
+    allow_methods=["*"],
+    allow_headers=["*"],
+)
+
+
+@app.get(
+    "/health",
+    response_model=HealthCheckResponse,
+    status_code=status.HTTP_200_OK,
+    tags=["System"],
+    summary="Service Health Check",
+)
+@app.get(
+    "/api/v1/health",
+    response_model=HealthCheckResponse,
+    status_code=status.HTTP_200_OK,
+    tags=["System"],
+    summary="API v1 Service Health Check",
+)
+async def health_check(
+    db: AsyncSession = Depends(get_db_session),
+    redis: aioredis.Redis = Depends(get_redis),
+):
+    """Health check endpoint to probe database and Redis connectivity."""
+    db_status = "unhealthy"
+    redis_status = "unhealthy"
+
+    # Check PostgreSQL
+    try:
+        result = await db.execute(text("SELECT 1"))
+        if result.scalar() == 1:
+            db_status = "healthy"
+    except Exception as e:
+        db_status = f"unhealthy ({str(e)})"
+
+    # Check Redis
+    try:
+        ping_res = await redis.ping()
+        if ping_res:
+            redis_status = "healthy"
+    except Exception as e:
+        redis_status = f"unhealthy ({str(e)})"
+
+    is_healthy = (db_status == "healthy") and (redis_status == "healthy")
+    response_payload = HealthCheckResponse(
+        status="healthy" if is_healthy else "degraded",
+        database=db_status,
+        redis=redis_status,
+        environment=settings.ENVIRONMENT,
+    )
+
+    if not is_healthy:
+        return JSONResponse(
+            status_code=status.HTTP_503_SERVICE_UNAVAILABLE,
+            content=response_payload.model_dump(),
+        )
+
+    return response_payload
