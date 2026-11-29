@@ -1,7 +1,9 @@
 import uuid
 from datetime import datetime
 from typing import List, Optional
-from pydantic import BaseModel, ConfigDict, EmailStr, Field
+from pydantic import BaseModel, ConfigDict, EmailStr, Field, field_validator
+
+from app.security import validate_password_strength
 
 
 # Health Check Schema
@@ -12,18 +14,42 @@ class HealthCheckResponse(BaseModel):
     environment: str = Field(..., description="Active runtime environment")
 
 
-# Baseline Schema Placeholders for subsequent phases
-class UserBase(BaseModel):
+# User Registration Schema
+class UserRegisterRequest(BaseModel):
+    email: EmailStr = Field(..., description="Valid user email address")
+    password: str = Field(..., description="Strong password with complexity requirements")
+    full_name: Optional[str] = Field(None, max_length=150, description="Optional full name")
+
+    @field_validator("password")
+    @classmethod
+    def check_password_complexity(cls, v: str) -> str:
+        is_valid, error_msg = validate_password_strength(v)
+        if not is_valid:
+            raise ValueError(error_msg)
+        return v
+
+    @field_validator("email")
+    @classmethod
+    def normalize_email(cls, v: str) -> str:
+        return v.strip().lower()
+
+
+# User Login Schema
+class UserLoginRequest(BaseModel):
+    email: EmailStr = Field(..., description="Registered email address")
+    password: str = Field(..., description="Account plaintext password")
+
+    @field_validator("email")
+    @classmethod
+    def normalize_email(cls, v: str) -> str:
+        return v.strip().lower()
+
+
+# User Public Response Schema (Omits hashed_password)
+class UserResponse(BaseModel):
+    id: uuid.UUID
     email: EmailStr
     full_name: Optional[str] = None
-
-
-class UserCreate(UserBase):
-    password: str = Field(..., min_length=8, description="Plaintext password to be hashed with Argon2id")
-
-
-class UserResponse(UserBase):
-    id: uuid.UUID
     is_active: bool
     is_verified: bool
     roles: List[str] = []
@@ -32,6 +58,14 @@ class UserResponse(UserBase):
     model_config = ConfigDict(from_attributes=True)
 
 
+# Login Success Response Schema (Phase 3 authentication confirmation)
+class LoginSuccessResponse(BaseModel):
+    message: str = "Login successful"
+    user_id: uuid.UUID
+    email: EmailStr
+
+
+# Token Response Schema (Reserved for Phase 4)
 class TokenResponse(BaseModel):
     access_token: str
     refresh_token: str

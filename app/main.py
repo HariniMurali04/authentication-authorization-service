@@ -8,6 +8,7 @@ from sqlalchemy.ext.asyncio import AsyncSession
 
 from app.config import get_settings
 from app.db import engine, get_db_session, get_redis, redis_client
+from app.routers.auth import router as auth_router
 from app.schemas import HealthCheckResponse
 
 settings = get_settings()
@@ -16,9 +17,9 @@ settings = get_settings()
 @asynccontextmanager
 async def lifespan(app: FastAPI):
     """Lifecycle events for FastAPI: startup and shutdown cleanup."""
-    # Startup: ensure connections can be initialized
+    # Startup
     yield
-    # Shutdown: close resources cleanly
+    # Shutdown
     await engine.dispose()
     await redis_client.aclose()
 
@@ -40,6 +41,10 @@ app.add_middleware(
     allow_methods=["*"],
     allow_headers=["*"],
 )
+
+# Mount authentication routers (both under /api/v1/auth and root / for direct access)
+app.include_router(auth_router, prefix="/api/v1/auth")
+app.include_router(auth_router)
 
 
 @app.get(
