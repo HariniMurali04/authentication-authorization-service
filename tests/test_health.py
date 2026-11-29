@@ -25,7 +25,8 @@ async def test_health_check_healthy():
     async with AsyncClient(transport=ASGITransport(app=app), base_url="http://test") as client:
         response = await client.get("/health")
 
-    app.dependency_overrides.clear()
+    app.dependency_overrides.pop(get_db_session, None)
+    app.dependency_overrides.pop(get_redis, None)
 
     assert response.status_code == 200
     data = response.json()
@@ -49,7 +50,8 @@ async def test_health_check_degraded_when_db_down():
     async with AsyncClient(transport=ASGITransport(app=app), base_url="http://test") as client:
         response = await client.get("/health")
 
-    app.dependency_overrides.clear()
+    app.dependency_overrides.pop(get_db_session, None)
+    app.dependency_overrides.pop(get_redis, None)
 
     assert response.status_code == 503
     data = response.json()

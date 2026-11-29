@@ -9,6 +9,7 @@ from sqlalchemy.ext.asyncio import AsyncSession
 from app.config import get_settings
 from app.db import engine, get_db_session, get_redis, redis_client
 from app.routers.auth import router as auth_router
+from app.routers.users import router as users_router
 from app.schemas import HealthCheckResponse
 
 settings = get_settings()
@@ -42,9 +43,10 @@ app.add_middleware(
     allow_headers=["*"],
 )
 
-# Mount authentication routers (both under /api/v1/auth and root / for direct access)
+# Mount authentication and user profile routers
 app.include_router(auth_router, prefix="/api/v1/auth")
 app.include_router(auth_router)
+app.include_router(users_router)
 
 
 @app.get(

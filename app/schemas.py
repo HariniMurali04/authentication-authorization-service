@@ -58,16 +58,27 @@ class UserResponse(BaseModel):
     model_config = ConfigDict(from_attributes=True)
 
 
-# Login Success Response Schema (Phase 3 authentication confirmation)
+# Login Success Response Schema (Issues access token upon successful authentication)
 class LoginSuccessResponse(BaseModel):
     message: str = "Login successful"
     user_id: uuid.UUID
     email: EmailStr
+    access_token: str
+    token_type: str = "Bearer"
+    expires_in: int = 900
 
 
-# Token Response Schema (Reserved for Phase 4)
+# Decoded JWT Claims Schema
+class UserClaims(BaseModel):
+    sub: str
+    exp: int
+    iat: int
+    jti: str
+    roles: List[str]
+
+
+# Token Response Schema (Access token issued upon successful authentication)
 class TokenResponse(BaseModel):
     access_token: str
-    refresh_token: str
     token_type: str = "Bearer"
     expires_in: int = 900

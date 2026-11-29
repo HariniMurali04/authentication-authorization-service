@@ -1,11 +1,28 @@
 import hashlib
+import os
 import re
 import secrets
+import uuid
+from datetime import datetime, timedelta, timezone
+from typing import Any, Dict, List, Optional, Tuple, Union
+
+import jwt
 from argon2 import PasswordHasher
-from argon2.exceptions import VerifyMismatchError, VerificationError
+from argon2.exceptions import VerificationError, VerifyMismatchError
+from fastapi import HTTPException, status
+from jwt.exceptions import (
+    ExpiredSignatureError,
+    InvalidAlgorithmError,
+    InvalidSignatureError,
+    InvalidTokenError,
+    PyJWTError,
+)
+
+from app.config import get_settings
+
+settings = get_settings()
 
 # Argon2id password hasher configured with memory-hard parameters recommended by OWASP
-# time_cost = 3 iterations, memory_cost = 64 MiB (65536 KiB), parallelism = 4 threads
 ph = PasswordHasher(
     time_cost=3,
     memory_cost=65536,
@@ -17,6 +34,8 @@ ph = PasswordHasher(
 # Precomputed dummy hash to prevent timing attacks / user enumeration when email doesn't exist
 DUMMY_ARGON2_HASH = ph.hash("DummyTimingDefensePassword123!")
 
+
+# --- Password Primitives ---
 
 def hash_password(password: str) -> str:
     """Hashes a plaintext password using Argon2id. Never logs or prints the password."""
@@ -34,8 +53,7 @@ def verify_password(hashed_password: str, password: str) -> bool:
 def verify_dummy_password() -> bool:
     """
     Executes a dummy Argon2id verification against a fake hash.
-    Ensures that when an invalid email is queried, the response time is indistinguishable
-    from a valid user with an incorrect password, neutralizing timing-based user enumeration.
+    Ensures response time is indistinguishable between existent and non-existent accounts.
     """
     try:
         return ph.verify(DUMMY_ARGON2_HASH, "DummyTimingDefensePassword123!")
@@ -43,14 +61,11 @@ def verify_dummy_password() -> bool:
         return False
 
 
-def validate_password_strength(password: str) -> tuple[bool, str]:
+def validate_password_strength(password: str) -> Tuple[bool, str]:
     """
-    Validates that a password satisfies defense-in-depth complexity rules:
-    - Minimum 8 characters
-    - At least one uppercase letter (A-Z)
-    - At least one lowercase letter (a-z)
-    - At least one digit (0-9)
-    - At least one special symbol (!@#$%^&*()_+-=[]{}|;:,.<>?)
+    Validates password complexity:
+    - Min 8 characters
+    - At least 1 uppercase letter, 1 lowercase letter, 1 digit, 1 special character
     """
     if len(password) < 8:
         return False, "Password must be at least 8 characters long."
@@ -64,6 +79,107 @@ def validate_password_strength(password: str) -> tuple[bool, str]:
         return False, "Password must contain at least one special character."
     return True, ""
 
+
+# --- RS256 Key Management ---
+
+def load_rsa_private_key() -> str:
+    """Loads RSA private key from environment variable or filesystem."""
+    if settings.JWT_PRIVATE_KEY:
+        return settings.JWT_PRIVATE_KEY
+    if os.path.exists(settings.JWT_PRIVATE_KEY_PATH):
+        with open(settings.JWT_PRIVATE_KEY_PATH, "r", encoding="utf-8") as f:
+            return f.read()
+    raise RuntimeError(
+        f"RSA Private Key not found at {settings.JWT_PRIVATE_KEY_PATH} and JWT_PRIVATE_KEY not set."
+    )
+
+
+def load_rsa_public_key() -> str:
+    """Loads RSA public key from environment variable or filesystem."""
+    if settings.JWT_PUBLIC_KEY:
+        return settings.JWT_PUBLIC_KEY
+    if os.path.exists(settings.JWT_PUBLIC_KEY_PATH):
+        with open(settings.JWT_PUBLIC_KEY_PATH, "r", encoding="utf-8") as f:
+            return f.read()
+    raise RuntimeError(
+        f"RSA Public Key not found at {settings.JWT_PUBLIC_KEY_PATH} and JWT_PUBLIC_KEY not set."
+    )
+
+
+# --- JWT Token Generation & Verification (RS256) ---
+
+def create_access_token(
+    user_id: Union[uuid.UUID, str],
+    roles: List[str],
+    expires_delta: Optional[timedelta] = None,
+) -> str:
+    """
+    Mints an RS256 asymmetric JWT access token.
+    Claims included:
+      - sub: user UUID string
+      - exp: expiration unix timestamp (default: 15 minutes)
+      - iat: issued-at unix timestamp
+      - jti: unique UUID identifier for token blacklisting/revocation
+      - roles: array of role names
+    """
+    now = datetime.now(timezone.utc)
+    expiration = now + (
+        expires_delta
+        if expires_delta is not None
+        else timedelta(minutes=settings.ACCESS_TOKEN_EXPIRE_MINUTES)
+    )
+    token_jti = str(uuid.uuid4())
+
+    payload: Dict[str, Any] = {
+        "iss": "auth-service",
+        "sub": str(user_id),
+        "iat": int(now.timestamp()),
+        "exp": int(expiration.timestamp()),
+        "jti": token_jti,
+        "roles": roles,
+    }
+
+    private_key = load_rsa_private_key()
+    return jwt.encode(payload, private_key, algorithm="RS256")
+
+
+def verify_access_token(token: str) -> Dict[str, Any]:
+    """
+    Cryptographically verifies an incoming JWT token using the RSA Public Key.
+    Security rules strictly enforced:
+      - Explicitly allow ONLY 'RS256' algorithm (rejects 'none', HS256, etc.)
+      - Validates signature and exp claim
+      - Ensures required claims are present: sub, exp, iat, jti, roles
+    """
+    public_key = load_rsa_public_key()
+    try:
+        payload = jwt.decode(
+            token,
+            public_key,
+            algorithms=["RS256"],  # Hard restriction: only RS256 is accepted
+            options={
+                "verify_signature": True,
+                "verify_exp": True,
+                "verify_iat": True,
+                "require": ["sub", "exp", "iat", "jti", "roles"],
+            },
+        )
+        return payload
+    except ExpiredSignatureError:
+        raise HTTPException(
+            status_code=status.HTTP_401_UNAUTHORIZED,
+            detail="Token has expired",
+            headers={"WWW-Authenticate": "Bearer"},
+        )
+    except (InvalidSignatureError, InvalidAlgorithmError, InvalidTokenError, PyJWTError) as exc:
+        raise HTTPException(
+            status_code=status.HTTP_401_UNAUTHORIZED,
+            detail=f"Invalid token: {str(exc)}",
+            headers={"WWW-Authenticate": "Bearer"},
+        )
+
+
+# --- Cryptographic Helpers for Opaque Tokens ---
 
 def hash_token(raw_token: str) -> str:
     """Computes a SHA-256 hex digest for opaque refresh tokens and API keys."""

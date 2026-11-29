@@ -7,7 +7,12 @@ from sqlalchemy.ext.asyncio import AsyncSession
 from app.db import get_db_session
 from app.models import AuditEvent, Role, User
 from app.schemas import LoginSuccessResponse, UserLoginRequest, UserRegisterRequest, UserResponse
-from app.security import hash_password, verify_dummy_password, verify_password
+from app.security import (
+    create_access_token,
+    hash_password,
+    verify_dummy_password,
+    verify_password,
+)
 
 logger = logging.getLogger("auth_service")
 
@@ -181,8 +186,13 @@ async def login_user(
     await db.commit()
 
     logger.info("User authenticated successfully (user_id=%s)", user.id)
+    roles = [r.name for r in user.roles]
+    token = create_access_token(user_id=user.id, roles=roles)
+
     return LoginSuccessResponse(
         message="Login successful",
         user_id=user.id,
         email=user.email,
+        access_token=token,
+        expires_in=900,
     )
