@@ -9,7 +9,7 @@
 ## 1. Project Objective and Use Cases
 
 ### 1.1 Objective
-The Authentication & Authorization Service is a production-grade, reusable identity and access management (IAM) microservice. It provides secure identity verification, role-based access control (RBAC), fine-grained token lifecycle management, API key management for machine-to-machine (M2M) communication, and tamper-evident audit logging.
+The Authentication & Authorization Service is a production-grade, reusable identity and access management (IAM) microservice. It provides secure identity verification, role-based access control (RBAC), fine-grained token lifecycle management, API key management for machine-to-machine (M2M) communication, and security audit logging.
 
 Built with **Python**, **FastAPI**, **PostgreSQL**, **Redis**, **SQLAlchemy**, and **Alembic**, this microservice is designed to act as the central authentication authority for modern distributed microservice architectures.
 

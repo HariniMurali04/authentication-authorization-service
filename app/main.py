@@ -49,12 +49,56 @@ app.add_middleware(
 # Security Headers Middleware
 @app.middleware("http")
 async def add_security_headers(request, call_next):
-    """Enforces essential defensive HTTP security response headers."""
+    """
+    Enforces defensive HTTP security response headers following modern OWASP recommendations:
+    - X-Content-Type-Options: nosniff (prevent MIME-sniffing)
+    - X-Frame-Options: DENY (clickjacking mitigation)
+    - X-XSS-Protection: 0 (disable legacy, vulnerability-prone auditor in favor of CSP)
+    - Referrer-Policy: strict-origin-when-cross-origin
+    - Permissions-Policy: restricts browser APIs
+    - Content-Security-Policy: strict 'none' for API endpoints; tailored policy for docs
+    - Strict-Transport-Security: dynamically applied when HTTPS is active or enforced
+    """
     response = await call_next(request)
     response.headers["X-Content-Type-Options"] = "nosniff"
     response.headers["X-Frame-Options"] = "DENY"
-    response.headers["X-XSS-Protection"] = "1; mode=block"
+    response.headers["X-XSS-Protection"] = "0"
     response.headers["Referrer-Policy"] = "strict-origin-when-cross-origin"
+    response.headers["Permissions-Policy"] = (
+        "accelerometer=(), camera=(), geolocation=(), gyroscope=(), "
+        "magnetometer=(), microphone=(), payment=(), usb=()"
+    )
+
+    # Content-Security-Policy: allow Swagger UI and ReDoc on docs endpoints,
+    # and lock down API routes with default-src 'none'.
+    path = request.url.path
+    if path.startswith(("/docs", "/redoc", "/openapi.json")):
+        response.headers["Content-Security-Policy"] = (
+            "default-src 'self'; "
+            "script-src 'self' 'unsafe-inline' https://cdn.jsdelivr.net; "
+            "style-src 'self' 'unsafe-inline' https://cdn.jsdelivr.net https://fonts.googleapis.com; "
+            "font-src 'self' https://fonts.gstatic.com; "
+            "img-src 'self' data: https://fastapi.tiangolo.com; "
+            "frame-ancestors 'none'"
+        )
+    else:
+        response.headers["Content-Security-Policy"] = "default-src 'none'; frame-ancestors 'none'"
+
+    # HSTS (Strict-Transport-Security): Only added when HTTPS is verified or explicitly enforced.
+    # Never blindly added over plain HTTP to preserve smooth local development.
+    is_https = (
+        request.url.scheme == "https"
+        or request.headers.get("x-forwarded-proto", "").lower() == "https"
+        or settings.ENFORCE_HTTPS
+    )
+    if is_https:
+        hsts_parts = [f"max-age={settings.HSTS_MAX_AGE}"]
+        if settings.HSTS_INCLUDE_SUBDOMAINS:
+            hsts_parts.append("includeSubDomains")
+        if settings.HSTS_PRELOAD:
+            hsts_parts.append("preload")
+        response.headers["Strict-Transport-Security"] = "; ".join(hsts_parts)
+
     return response
 
 # Mount authentication, user profile, admin, and API key routers

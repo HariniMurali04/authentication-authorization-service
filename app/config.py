@@ -44,8 +44,18 @@ class Settings(BaseSettings):
     # Rate Limiting & Brute Force Thresholds
     MAX_FAILED_LOGIN_ATTEMPTS: int = 5
     LOCKOUT_DURATION_SECONDS: int = 300
+    IP_FAILED_LOGIN_THRESHOLD: int = 20  # Credential stuffing threshold across accounts for a single IP
+    IP_LOCKOUT_DURATION_SECONDS: int = 900  # 15 minutes
+    ACCOUNT_DISTRIBUTED_FAILURE_THRESHOLD: int = 15  # Distributed botnet threshold across multiple IPs
+    ACCOUNT_COOLDOWN_SECONDS: int = 15  # Temporary cooldown for distributed attempts
     RATE_LIMIT_LOGIN_PER_MINUTE: int = 100
     RATE_LIMIT_REGISTER_PER_MINUTE: int = 50
+
+    # Security Headers & Transport Security (HSTS)
+    ENFORCE_HTTPS: bool = False
+    HSTS_MAX_AGE: int = 31536000  # 1 year in seconds
+    HSTS_INCLUDE_SUBDOMAINS: bool = True
+    HSTS_PRELOAD: bool = False
 
     # CORS Settings
     ALLOWED_ORIGINS: Union[List[str], str] = ["http://localhost:3000", "http://localhost:8000"]

@@ -416,10 +416,11 @@ async def logout_user(
     redis: aioredis.Redis = Depends(get_redis),
 ):
     """
-    Logs out the authenticated user:
-    1. Blacklists the JWT 'jti' in Redis for its remaining lifetime.
+    Immediate access-token revocation (logout):
+    1. Registers the access token 'jti' in the Redis revocation blacklist with TTL matching remaining lifetime.
+       Any subsequent request presenting this access token is rejected before original token expiration.
     2. If a refresh token is supplied, invalidates all refresh tokens in that session family.
-    3. Records an audit event.
+    3. Records a security audit event.
     """
     client_ip = request.client.host if request.client else None
     user_agent = request.headers.get("user-agent", "")

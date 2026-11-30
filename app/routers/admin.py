@@ -322,7 +322,7 @@ async def list_audit_events(
     db: AsyncSession = Depends(get_db_session),
 ):
     """
-    Administrative endpoint to inspect tamper-evident audit logs.
+    Administrative endpoint to inspect security audit logs.
     Restricted to authenticated callers with the 'admin' role.
     """
     offset = (page - 1) * limit

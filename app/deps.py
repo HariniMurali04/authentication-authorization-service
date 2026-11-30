@@ -43,7 +43,7 @@ async def get_current_user_claims(
     token = credentials.credentials
     claims_dict = verify_access_token(token)
 
-    # Redis token blacklist lookup (immediate revocation check)
+    # Redis-backed token revocation check (immediate access-token revocation)
     jti = claims_dict.get("jti")
     try:
         is_blacklisted = await redis.exists(f"blacklist:{jti}")

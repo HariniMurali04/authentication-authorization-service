@@ -240,7 +240,7 @@ class ApiKey(Base):
 
 
 class AuditEvent(Base):
-    """Tamper-evident audit trail recording identity lifecycle and security events."""
+    """Security audit logging recording identity lifecycle and security events."""
     __tablename__ = "audit_events"
 
     id: Mapped[uuid.UUID] = mapped_column(
